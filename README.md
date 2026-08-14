@@ -2,6 +2,8 @@
 
 A Home Assistant dashboard card that turns recorder history into a day-by-hour occupancy heatmap. Numeric sensors can scale one color by occupied time or sensor value; categorical sensors use stable colors for their dominant state.
 
+![Occupancy Heatmap Card demo](assets/occupancy-heatmap-card-demo.png)
+
 ## Install with HACS
 
 [![Open your Home Assistant instance and add this repository to HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=wfchan&repository=ha-occupancy-heatmap-card&category=plugin)

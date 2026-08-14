@@ -89,7 +89,9 @@ for (const theme of ["light", "dark"] as const) {
       fullPage: true,
     });
     if (theme === "dark" && testInfo.project.name === "desktop") {
-      await page.locator("main").screenshot({ path: "docs/images/preview-dark.png" });
+      await page
+        .locator("main")
+        .screenshot({ path: "assets/occupancy-heatmap-card-demo.png" });
     }
   });
 }
