@@ -9,6 +9,58 @@ export class HistoryService {
   private generation = 0;
   private readonly pending = new Map<string, Promise<HistoryLoadResult>>();
 
+  watch(
+    hass: HomeAssistant,
+    entityId: string,
+    start: Date,
+    receive: (states: HistoryState[], live: boolean) => void,
+    onError: (error: unknown) => void
+  ): () => void {
+    let stopped = false;
+    let unsubscribe: (() => Promise<void>) | undefined;
+    const snapshot = async () => {
+      const result = await this.load(hass, entityId, start, new Date());
+      if (!stopped && !result.stale) receive(result.states, false);
+    };
+
+    const subscribe = async () => {
+      if (!hass.connection) return snapshot();
+      const history: HistoryState[] = [];
+      try {
+        unsubscribe = await hass.connection.subscribeMessage(
+          ({ states }) => {
+            if (stopped) return;
+            // Recorder can send a late backfill after live events. Aggregation
+            // sorts by timestamp, so keep both even when they arrive out of order.
+            for (const state of states[entityId] ?? []) history.push(state);
+            receive(history, true);
+          },
+          {
+            type: "history/stream",
+            start_time: start.toISOString(),
+            entity_ids: [entityId],
+            minimal_response: true,
+            no_attributes: true,
+          },
+          { resubscribe: false }
+        );
+      } catch (error) {
+        if (stopped) return;
+        if ((error as { code?: string })?.code === "unknown_command") return snapshot();
+        throw error;
+      }
+      if (stopped) await unsubscribe();
+    };
+
+    void subscribe().catch((error: unknown) => {
+      if (!stopped) onError(error);
+    });
+    return () => {
+      stopped = true;
+      void unsubscribe?.().catch(() => undefined);
+    };
+  }
+
   load(
     hass: HomeAssistant,
     entityId: string,

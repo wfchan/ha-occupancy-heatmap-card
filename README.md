@@ -4,6 +4,12 @@ A Home Assistant dashboard card that turns recorder history into a day-by-hour o
 
 ![Occupancy Heatmap Card demo](assets/occupancy-heatmap-card-demo.png)
 
+## Home Assistant compatibility
+
+Version `0.3.1` was tested with Home Assistant Core `2026.12.4` and Frontend `20261125.7`. Enable History and Recorder for the selected entity. The card subscribes to `history/stream` and reloads the selected days after a WebSocket reconnect or local midnight. If streaming is unavailable on an older server, the card requests a history snapshot every minute.
+
+In Sections dashboards, the card automatically adjusts its height to fit the heatmap. If you previously set a fixed row count, switch the layout back to automatic height or set `grid_options.rows` to `auto`.
+
 ## Install with HACS
 
 [![Open your Home Assistant instance and add this repository to HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=wfchan&repository=ha-occupancy-heatmap-card&category=plugin)
@@ -90,6 +96,8 @@ Worked examples:
 ## Display hour range
 
 `start_hour` and `end_hour` select an inclusive same-day range of whole hours. Both default to the full day (`0-23`) and accept integers from `0` through `23`. The start must be less than or equal to the end, so overnight ranges are not supported. A range such as `9-23` displays 15 cells per day; `9-9` displays one.
+
+When `days: 1` and today's selected range has not started, the card shows disabled cells. It starts loading history on the first minute refresh at or after `start_hour`, even if the entity has not changed.
 
 Hidden hours do not affect occupied or recorded summaries, categorical winners, or numeric value normalization.
 

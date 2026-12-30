@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 - 2026-12-30
+
+- Use Home Assistant's live history stream so delayed Recorder writes no longer cause the card to keep counting an old state.
+- Update selected hour details with incoming data and reload the history window after a reconnect or local midnight.
+- Show disabled cells before today's selected time range and start loading automatically when it begins.
+- Size the card automatically in Sections dashboards to prevent overlaps and unnecessary gaps.
+- Verify compatibility with Home Assistant Core 2026.12.4 and Frontend 20261125.7.
+
 ## 0.3.0 - 2026-07-28
 
 - Add inclusive same-day display hour ranges from `0` through `23`.

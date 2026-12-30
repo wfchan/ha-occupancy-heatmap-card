@@ -311,9 +311,13 @@ export class OccupancyHeatmapCard extends LitElement {
   private viewState: ViewState = "idle";
   private errorMessage = "";
   private selected?: HeatmapCell;
-  private historyService = new HistoryService();
+  private readonly historyService = new HistoryService();
   private history: Parameters<typeof aggregateHistory>[0]["history"] = [];
   private minuteTimer?: ReturnType<typeof setInterval>;
+
+  private stopHistory?: () => void;
+  private windowStart?: number;
+  private live = false;
 
   get hass(): HomeAssistant | undefined {
     return this._hass;
@@ -321,30 +325,37 @@ export class OccupancyHeatmapCard extends LitElement {
 
   set hass(value: HomeAssistant | undefined) {
     const previous = this._hass;
-    const entityId = this.config?.entity;
-    const previousChanged = entityId
-      ? previous?.states[entityId]?.last_changed
-      : undefined;
-    const nextChanged = entityId ? value?.states[entityId]?.last_changed : undefined;
     this._hass = value;
     this.requestUpdate("hass", previous);
+    if (!this.isConnected) return;
 
+    const connectionChanged = previous?.connection !== value?.connection;
+    if (connectionChanged) {
+      previous?.connection?.removeEventListener("ready", this.restartHistory);
+      value?.connection?.addEventListener("ready", this.restartHistory);
+    }
+    const entity = this.config?.entity;
     if (
-      this.config &&
-      value &&
-      (this.viewState === "idle" || previousChanged !== nextChanged)
+      connectionChanged ||
+      previous?.config.time_zone !== value?.config.time_zone ||
+      (entity && Boolean(previous?.states[entity]) !== Boolean(value?.states[entity]))
     ) {
-      void this.loadHistory();
+      this.restartHistory();
     }
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this.minuteTimer = setInterval(() => this.recompute(), 60_000);
+    this._hass?.connection?.addEventListener("ready", this.restartHistory);
+    this.restartHistory();
+    this.minuteTimer = setInterval(() => this.tick(), 60_000);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._hass?.connection?.removeEventListener("ready", this.restartHistory);
+    this.stopHistory?.();
+    this.stopHistory = undefined;
     if (this.minuteTimer) clearInterval(this.minuteTimer);
   }
 
@@ -357,7 +368,7 @@ export class OccupancyHeatmapCard extends LitElement {
       this.history = [];
       this.selected = undefined;
       this.viewState = "idle";
-      if (this._hass) void this.loadHistory();
+      if (this.isConnected) this.restartHistory();
     }
     this.requestUpdate();
   }
@@ -380,69 +391,105 @@ export class OccupancyHeatmapCard extends LitElement {
     return Math.max(3, Math.min(12, (this.config?.days ?? 7) + 2));
   }
 
-  getGridOptions(): Record<string, number> {
-    return { columns: 12, min_columns: 6, rows: this.getCardSize() };
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" } as const;
   }
 
-  private async loadHistory(): Promise<void> {
+  private startTime(now: Date): Date | undefined {
     if (!this.config || !this._hass) return;
-    const entity = this._hass.states[this.config.entity];
-    if (!entity) {
+    const { days, start_hour: firstHour } = this.config;
+    const first = createHourlySlots(
+      days,
+      now,
+      this._hass.config.time_zone,
+      firstHour,
+      firstHour
+    )[0]?.cells[0];
+    return first && new Date(first.start.getTime());
+  }
+
+  private tick(): void {
+    const now = new Date();
+    const start = this.startTime(now);
+    if (!start || !this.config || !this._hass?.states[this.config.entity]) return;
+    if (
+      this.windowStart !== start.getTime() ||
+      (start <= now && !this.live && this.viewState !== "loading")
+    ) {
+      this.restartHistory();
+    } else if (this.viewState === "ready") {
+      this.recompute(now);
+    }
+  }
+
+  // Rebuild the local calendar window on reconnect instead of replaying a
+  // subscription with yesterday's start_time or merging two full histories.
+  private readonly restartHistory = (): void => {
+    this.stopHistory?.();
+    this.stopHistory = undefined;
+    this.live = false;
+    const now = new Date();
+    const start = this.startTime(now);
+    if (!this.config || !this._hass || !start) return;
+    this.windowStart = start.getTime();
+    this.history = [];
+    this.errorMessage = "";
+    if (!this._hass.states[this.config.entity]) {
       this.viewState = "missing";
       this.data = undefined;
       this.requestUpdate();
       return;
     }
 
-    const now = new Date();
-    const daySlots = createHourlySlots(
-      this.config.days,
-      now,
-      this._hass.config.time_zone,
-      this.config.start_hour,
-      this.config.end_hour
-    );
-    const selectedStart = daySlots[0]?.cells[0]?.start;
-    if (!selectedStart) return;
-    const start = new Date(selectedStart.getTime());
-
-    this.viewState = this.data ? "ready" : "loading";
-    this.errorMessage = "";
-    this.requestUpdate();
-
-    try {
-      const result = await this.historyService.load(
-        this._hass,
-        this.config.entity,
-        start,
-        now
-      );
-      if (result.stale) return;
-      this.history = result.states;
-      if (result.states.length === 0) {
-        this.data = undefined;
-        this.viewState = "empty";
-      } else {
-        this.recompute(now);
-        this.viewState = "ready";
-      }
-    } catch (error) {
-      this.data = undefined;
-      this.viewState = "error";
-      this.errorMessage =
-        error instanceof Error ? error.message : "Unable to load history";
+    if (start > now) {
+      // HA rejects streams that start in the future. Show the disabled cells
+      // until the first tick inside today's selected range.
+      this.viewState = "ready";
+      this.recompute(now);
+      return;
     }
+    this.viewState = "loading";
     this.requestUpdate();
-  }
+    this.stopHistory = this.historyService.watch(
+      this._hass,
+      this.config.entity,
+      start,
+      (states, live) => {
+        this.live = live;
+        this.history = states;
+        if (states.length === 0) {
+          this.data = undefined;
+          this.viewState = "empty";
+          this.requestUpdate();
+          return;
+        }
+        this.viewState = "ready";
+        this.recompute(new Date());
+      },
+      (error) => {
+        this.data = undefined;
+        this.viewState = "error";
+        this.errorMessage =
+          error instanceof Error ? error.message : "Unable to load history";
+        this.requestUpdate();
+      }
+    );
+  };
 
-  private recompute(now = new Date()): void {
-    if (!this.config || !this._hass || this.history.length === 0) return;
+  private recompute(now: Date): void {
+    if (!this.config || !this._hass) return;
     this.data = aggregateHistory({
       history: this.history,
       config: this.config,
       timeZone: this._hass.config.time_zone,
       now,
     });
+    if (this.selected) {
+      const selectedTime = this.selected.start.getTime();
+      this.selected = this.data.days
+        .flatMap((day) => day.cells)
+        .find((cell) => cell.start.getTime() === selectedTime);
+    }
     this.requestUpdate();
   }
 
@@ -581,7 +628,8 @@ export class OccupancyHeatmapCard extends LitElement {
               <h2>${title}</h2>
             </div>
             <p class="summary">
-              Past ${this.config.days} days &middot; ${hours.toFixed(1)} h ${summaryKind}
+              Past ${this.config.days} ${this.config.days === 1 ? "day" : "days"} &middot;
+              ${hours.toFixed(1)} h ${summaryKind}
             </p>
           </div>
           ${

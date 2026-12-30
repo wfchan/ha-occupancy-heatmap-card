@@ -55,8 +55,19 @@ export interface HassEntity {
 }
 
 export interface HomeAssistant {
+  connection?: HistoryConnection;
   states: Record<string, HassEntity>;
   config: { time_zone: string };
   locale: { language: string };
   callWS<T>(message: Record<string, unknown>): Promise<T>;
+}
+
+export interface HistoryConnection {
+  subscribeMessage(
+    receive: (message: { states: HistoryStates }) => void,
+    params: Record<string, unknown>,
+    options: { resubscribe: boolean }
+  ): Promise<() => Promise<void>>;
+  addEventListener(event: "ready", callback: () => void): void;
+  removeEventListener(event: "ready", callback: () => void): void;
 }
